@@ -80,7 +80,17 @@ export function compatibleReasoningEffort(
   model: string,
   effort: ReasoningEffort,
 ): ReasoningEffort {
-  return provider === "openai" && effort === "max" && !model.startsWith("gpt-5.6")
-    ? "xhigh"
-    : effort;
+  if (supportsReasoningEffort(provider, model, effort)) return effort;
+  return effort === "max" ? "xhigh" : "low";
+}
+
+export function supportsReasoningEffort(
+  provider: ProviderKind,
+  model: string,
+  effort: ReasoningEffort,
+): boolean {
+  if (provider !== "openai") return true;
+  if (effort === "max") return /^gpt-(?:5\.6|6(?:\.[12])?)(?:-|$)/.test(model);
+  if (effort === "none") return !/^gpt-(?:6(?:\.2)?-astra|6\.[12]-sol)(?:-|$)/.test(model);
+  return true;
 }

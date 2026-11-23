@@ -8,6 +8,14 @@ interface ModelPrice {
 }
 
 const STANDARD_PRICES: Record<string, ModelPrice> = {
+  // Standard rates per million tokens. Long-context multipliers are applied below.
+  "openai:gpt-6.2-astra": { inputPerMillion: 8, cachedInputPerMillion: 0.4, outputPerMillion: 40, longContextThreshold: 272_000 },
+  "openai:gpt-6.2-sol": { inputPerMillion: 2, cachedInputPerMillion: 0.1, outputPerMillion: 10, longContextThreshold: 272_000 },
+  "openai:gpt-6.1-sol": { inputPerMillion: 2, cachedInputPerMillion: 0.1, outputPerMillion: 10, longContextThreshold: 272_000 },
+  "openai:gpt-6.1-terra": { inputPerMillion: 1, cachedInputPerMillion: 0.05, outputPerMillion: 5, longContextThreshold: 272_000 },
+  "openai:gpt-6-astra": { inputPerMillion: 10, cachedInputPerMillion: 1, outputPerMillion: 50, longContextThreshold: 272_000 },
+  "openai:gpt-6-sol": { inputPerMillion: 2, cachedInputPerMillion: 0.2, outputPerMillion: 10, longContextThreshold: 272_000 },
+  "openai:gpt-6-luna": { inputPerMillion: 0.1, cachedInputPerMillion: 0.01, outputPerMillion: 0.5, longContextThreshold: 272_000 },
   "openai:gpt-5.6-sol": {
     inputPerMillion: 5,
     cachedInputPerMillion: 0.5,

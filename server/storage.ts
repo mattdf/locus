@@ -11,7 +11,9 @@ import {
   DEFAULT_PROVIDER_MODELS,
   DEFAULT_VISUALIZATION_MODELS,
   LEGACY_CUSTOM_PROVIDER_ID,
+  compatibleReasoningEffort,
   isProviderId,
+  supportsReasoningEffort,
 } from "../src/lib/providers.ts";
 import { normalizeChatRevisions } from "../src/lib/revisions.ts";
 
@@ -162,8 +164,11 @@ export function normalizeState(state: WorkspaceState): WorkspaceState {
           ? state.settings.localBaseUrl.trim()
           : DEFAULT_LOCAL_BASE_URL,
       model,
-      reasoningEffort:
-        state.settings?.reasoningEffort ?? (model.startsWith("gpt-5.6") ? "max" : "xhigh"),
+      reasoningEffort: compatibleReasoningEffort(
+        isProviderId(provider) ? provider : "custom",
+        model,
+        state.settings?.reasoningEffort ?? (supportsReasoningEffort("openai", model, "max") ? "max" : "xhigh"),
+      ),
       maxOutputTokens:
         Number.isSafeInteger(state.settings?.maxOutputTokens) &&
         state.settings.maxOutputTokens >= 0

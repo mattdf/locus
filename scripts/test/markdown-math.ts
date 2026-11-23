@@ -7,6 +7,42 @@ import remarkParse from "remark-parse";
 import { unified } from "unified";
 import { visit } from "unist-util-visit";
 import { normalizeMathDelimiters } from "../../src/lib/markdown.ts";
+import { finishMarkdownMathRepair } from "../../server/markdown-repair.ts";
+import { compatibleReasoningEffort, supportsReasoningEffort } from "../../src/lib/providers.ts";
+import { hasGenerationPricing } from "../../server/pricing.ts";
+
+const pastedMath = "# Notes\n\nThe solution is x^2 = 4.\n\nKeep `x^2 = 4` in code.";
+const patchMath = (before: string, after: string, occurrence = 1) =>
+  JSON.stringify({ edits: [{ before, after, occurrence }] });
+assert.equal(
+  finishMarkdownMathRepair(pastedMath, patchMath("x^2 = 4", "$x^2 = 4$")),
+  pastedMath.replace("x^2 = 4", "$x^2 = 4$"),
+);
+assert.equal(finishMarkdownMathRepair(pastedMath, '{"edits":[]}'), pastedMath);
+assert.equal(
+  finishMarkdownMathRepair(String.raw`\$x^2\$`, patchMath(String.raw`\$x^2\$`, "$x^2$")),
+  "$x^2$",
+);
+assert.equal(
+  finishMarkdownMathRepair("[\nx^2 = 4\n]", patchMath("[\nx^2 = 4\n]", "$$\nx^2 = 4\n$$")),
+  "$$\nx^2 = 4\n$$",
+);
+assert.throws(() => finishMarkdownMathRepair(pastedMath, patchMath("x^2 = 4", "$x^2 = 5$")), /beyond math/);
+assert.throws(() => finishMarkdownMathRepair(pastedMath, patchMath("x^2 = 4", "$x^2 = 4$", 2)), /change code/);
+assert.throws(() => finishMarkdownMathRepair(pastedMath, patchMath("x^2 = 4", "$x^2 = 4$", 3)), /does not match/);
+assert.throws(() => finishMarkdownMathRepair("$x$", patchMath("$x$", "x")), /renderable math/);
+assert.throws(() => finishMarkdownMathRepair("$\\notARealCommand{x}$", '{"edits":[]}'), /KaTeX error/);
+assert.throws(() => finishMarkdownMathRepair(pastedMath, '{"edits":['), /complete Markdown repair/);
+
+for (const model of ["gpt-6-astra", "gpt-6-sol", "gpt-6-luna", "gpt-6.1-terra", "gpt-6.1-sol", "gpt-6.2-astra", "gpt-6.2-sol"]) {
+  assert(supportsReasoningEffort("openai", model, "max"), model);
+  assert(hasGenerationPricing("openai", model), model);
+}
+assert.equal(compatibleReasoningEffort("openai", "gpt-6.2-astra", "none"), "low");
+assert.equal(compatibleReasoningEffort("openai", "gpt-6.1-sol", "none"), "low");
+assert.equal(compatibleReasoningEffort("openai", "gpt-6.1-terra", "none"), "none");
+assert.equal(compatibleReasoningEffort("openai", "gpt-6-luna", "none"), "none");
+assert.equal(compatibleReasoningEffort("openai", "gpt-5.4-mini", "max"), "xhigh");
 
 function assertMarkdownMathRenders(source: string): number {
   const normalized = normalizeMathDelimiters(source, true);

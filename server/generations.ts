@@ -5,6 +5,7 @@ import { calculateGenerationCost } from "./pricing.ts";
 import { isHosted } from "./config.ts";
 import { query, transaction } from "./db.ts";
 import { releaseManagedGeneration } from "./managed-usage.ts";
+import { finishMarkdownMathRepair } from "./markdown-repair.ts";
 
 type GenerationStatus = "running" | "completed" | "stopped" | "failed";
 
@@ -226,20 +227,29 @@ function finish(
 }
 
 async function run(job: GenerationJob, input: RespondInput): Promise<void> {
+  const repairMarkdown = input.purpose === "markdown-math-repair";
+  let repairOutput = "";
+  let usage: TokenUsage | null = null;
+  const appendOutput = (delta: string) => {
+    job.content += delta;
+    persistCheckpoint(job);
+    broadcast(job, { type: "delta", delta });
+  };
   try {
     // In hosted mode, the durable row must exist before any upstream work
     // begins. That makes an accepted request genuinely reconnectable.
     await job.persistenceReady;
-    const usage = await streamResponse(
+    usage = await streamResponse(
       input,
       (delta) => {
         if (job.status !== "running") return;
-        job.content += delta;
-        persistCheckpoint(job);
-        broadcast(job, { type: "delta", delta });
+        if (repairMarkdown) repairOutput += delta;
+        else appendOutput(delta);
       },
       job.controller.signal,
     );
+    if (job.status !== "running") return;
+    if (repairMarkdown) appendOutput(finishMarkdownMathRepair(input.message, repairOutput));
     finish(job, "completed", undefined, usage);
   } catch (error) {
     if (job.controller.signal.aborted) {
@@ -250,6 +260,7 @@ async function run(job: GenerationJob, input: RespondInput): Promise<void> {
       job,
       "failed",
       error instanceof Error ? error.message : "The model request failed",
+      usage,
     );
   }
 }

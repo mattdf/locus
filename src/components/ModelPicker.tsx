@@ -1,6 +1,6 @@
 import { BrainCircuit, Sparkles } from "lucide-react";
 import { useId } from "react";
-import { providerLabel } from "../lib/providers";
+import { compatibleReasoningEffort, providerLabel, supportsReasoningEffort } from "../lib/providers";
 import type {
   ProviderId,
   ProviderModelOption,
@@ -8,6 +8,13 @@ import type {
 } from "../types";
 
 export const MODEL_OPTIONS = [
+  { value: "gpt-6.2-astra", label: "GPT-6.2 Astra", note: "Frontier" },
+  { value: "gpt-6.2-sol", label: "GPT-6.2 Sol", note: "Balanced" },
+  { value: "gpt-6.1-sol", label: "GPT-6.1 Sol", note: "Balanced" },
+  { value: "gpt-6.1-terra", label: "GPT-6.1 Terra", note: "Efficient" },
+  { value: "gpt-6-astra", label: "GPT-6 Astra", note: "Deep" },
+  { value: "gpt-6-sol", label: "GPT-6 Sol", note: "Balanced" },
+  { value: "gpt-6-luna", label: "GPT-6 Luna", note: "Fast" },
   { value: "gpt-5.6-sol", label: "GPT-5.6 Sol", note: "Frontier" },
   { value: "gpt-5.6-terra", label: "GPT-5.6 Terra", note: "Balanced" },
   { value: "gpt-5.4-mini", label: "GPT-5.4 mini", note: "Fast" },
@@ -47,7 +54,6 @@ export function ModelPicker({
   className = "",
 }: ModelPickerProps) {
   const modelListId = useId();
-  const supportsMax = provider !== "openai" || value.startsWith("gpt-5.6");
   return (
     <div className={`model-controls ${className}`.trim()}>
       <label className="model-picker">
@@ -90,7 +96,7 @@ export function ModelPicker({
         <span>Reasoning</span>
         <select
           aria-label={reasoningAriaLabel}
-          value={reasoningEffort}
+          value={compatibleReasoningEffort(provider, value, reasoningEffort)}
           onChange={(event) =>
             onReasoningEffortChange(event.target.value as ReasoningEffort)
           }
@@ -99,7 +105,7 @@ export function ModelPicker({
             <option
               value={effort.value}
               key={effort.value}
-              disabled={effort.value === "max" && !supportsMax}
+              disabled={!supportsReasoningEffort(provider, value, effort.value)}
             >
               {effort.label}
             </option>

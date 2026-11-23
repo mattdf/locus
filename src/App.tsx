@@ -63,7 +63,7 @@ import {
   type SharedChatSummary,
 } from "./components/SharedChatsModal";
 import { InlineMath, MathBlock } from "./components/MathText";
-import { MODEL_OPTIONS, ModelPicker, REASONING_OPTIONS } from "./components/ModelPicker";
+import { ModelPicker } from "./components/ModelPicker";
 import { ThreadView } from "./components/ThreadView";
 import { useAnchoredPopover } from "./components/useAnchoredPopover";
 import { ProviderManagementView } from "./components/ProviderManagementView";
@@ -1511,11 +1511,13 @@ function NewChatScreen({
   onOpenSidebar,
   categories,
   provider,
+  providerRef,
   modelOptions,
   model,
   onModelChange,
   reasoningEffort,
   onReasoningEffortChange,
+  maxOutputTokens,
   sendShortcut,
 }: {
   initialMode: "ask" | "import";
@@ -1533,11 +1535,13 @@ function NewChatScreen({
   onOpenSidebar: () => void;
   categories: ChatCategory[];
   provider: ProviderKind;
+  providerRef: string;
   modelOptions: ProviderModelOption[];
   model: string;
   onModelChange: (model: string) => void;
   reasoningEffort: ReasoningEffort;
   onReasoningEffortChange: (effort: ReasoningEffort) => void;
+  maxOutputTokens: number;
   sendShortcut: WorkspaceState["settings"]["sendShortcut"];
 }) {
   type PdfInspection = {
@@ -1552,6 +1556,12 @@ function NewChatScreen({
   const [content, setContent] = useState("");
   const [title, setTitle] = useState("");
   const [categoryId, setCategoryId] = useState("");
+  const [fixMath, setFixMath] = useState(false);
+  const [repairModelOverride, setRepairModelOverride] = useState<{ provider: string; model: string } | null>(null);
+  const [repairEffort, setRepairEffort] = useState<ReasoningEffort>("low");
+  const [repairingMath, setRepairingMath] = useState(false);
+  const [mathRepairError, setMathRepairError] = useState("");
+  const mathRepair = useRef<{ id: string; controller: AbortController } | null>(null);
   const [pdfFile, setPdfFile] = useState<File | null>(null);
   const [pdfInspection, setPdfInspection] = useState<PdfInspection | null>(null);
   const [pdfInspecting, setPdfInspecting] = useState(false);
@@ -1564,6 +1574,7 @@ function NewChatScreen({
   const pdfInspectionSequence = useRef(0);
 
   useEffect(() => setMode(initialMode), [initialMode]);
+  useEffect(() => () => mathRepair.current?.controller.abort(), []);
   useEffect(() => {
     if (categoryId && !categories.some((category) => category.id === categoryId)) {
       setCategoryId("");
@@ -1670,8 +1681,11 @@ function NewChatScreen({
       : pdfRangeValid
         ? parsedPdfPageEnd - parsedPdfPageStart + 1
         : 0;
+  const repairModel = repairModelOverride?.provider === providerRef ? repairModelOverride.model : model;
+  const needsModel = mode === "ask" ? !model.trim() : fixMath && !repairModel.trim();
 
   const submitNewChat = async () => {
+    if (mathRepair.current) return;
     if (mode === "pdf") {
       if (
         !pdfFile ||
@@ -1737,8 +1751,61 @@ function NewChatScreen({
       }
       return;
     }
-    if (!content.trim() || (mode === "ask" && !model.trim())) return;
+    if (!content.trim() || needsModel) return;
+    if (mode === "import" && fixMath) {
+      const id = newId();
+      const controller = new AbortController();
+      mathRepair.current = { id, controller };
+      setRepairingMath(true);
+      setMathRepairError("");
+      try {
+        const result = await modelRequest(
+          id,
+          {
+            provider: providerRef,
+            model: repairModel.trim(),
+            reasoningEffort: compatibleReasoningEffort(provider, repairModel.trim(), repairEffort),
+            maxOutputTokens,
+            context: [],
+            message: content,
+            purpose: "markdown-math-repair",
+          },
+          () => undefined,
+          () => undefined,
+          controller.signal,
+        );
+        if (controller.signal.aborted) return;
+        if (result.stopped) {
+          setMathRepairError("Math repair stopped. Your draft is still here.");
+          return;
+        }
+        onCreate("import", result.content, title.trim(), categoryId || null);
+      } catch (error) {
+        if (controller.signal.aborted) return;
+        setMathRepairError(error instanceof Error ? error.message : "Could not repair the math.");
+      } finally {
+        mathRepair.current = null;
+        if (!controller.signal.aborted) setRepairingMath(false);
+      }
+      return;
+    }
     onCreate(mode, content.trim(), title.trim(), categoryId || null);
+  };
+
+  const stopMathRepair = async () => {
+    const repair = mathRepair.current;
+    if (!repair) return;
+    try {
+      const response = await fetch(`/api/respond/${encodeURIComponent(repair.id)}/abort`, { method: "POST" });
+      if (!response.ok && response.status !== 409) {
+        const result = (await response.json().catch(() => ({}))) as ApiError;
+        throw new Error(result.error ?? "Could not stop math repair");
+      }
+    } catch (error) {
+      if (mathRepair.current === repair && !repair.controller.signal.aborted) {
+        setMathRepairError(error instanceof Error ? error.message : "Could not stop math repair");
+      }
+    }
   };
 
   return (
@@ -1780,6 +1847,7 @@ function NewChatScreen({
               role="tab"
               aria-selected={mode === "ask"}
               className={mode === "ask" ? "active" : ""}
+              disabled={repairingMath}
               onClick={() => setMode("ask")}
             >
               <Sparkles size={15} /> Ask Locus
@@ -1789,6 +1857,7 @@ function NewChatScreen({
               role="tab"
               aria-selected={mode === "import"}
               className={mode === "import" ? "active" : ""}
+              disabled={repairingMath}
               onClick={() => setMode("import")}
             >
               <FileInput size={15} /> Import Markdown
@@ -1798,6 +1867,7 @@ function NewChatScreen({
               role="tab"
               aria-selected={mode === "pdf"}
               className={mode === "pdf" ? "active" : ""}
+              disabled={repairingMath}
               onClick={() => setMode("pdf")}
             >
               <Upload size={15} /> Import PDF
@@ -1810,11 +1880,13 @@ function NewChatScreen({
               onChange={(event) => setTitle(event.target.value)}
               placeholder="Title (optional)"
               aria-label="Chat title"
+              disabled={repairingMath}
             />
             <select
               className="start-card__category"
               aria-label="Category for new chat"
               value={categoryId}
+              disabled={repairingMath}
               onChange={(event) => setCategoryId(event.target.value)}
             >
               <option value="">Uncategorized</option>
@@ -1957,8 +2029,13 @@ function NewChatScreen({
             <textarea
               autoFocus
               value={content}
-              onChange={(event) => setContent(event.target.value)}
+              readOnly={repairingMath}
+              onChange={(event) => {
+                setContent(event.target.value);
+                setMathRepairError("");
+              }}
               onKeyDown={(event) => {
+                if (repairingMath) return;
                 if (applyMarkdownShortcut(event, content, setContent)) return;
                 if (isSendShortcut(event, sendShortcut)) {
                   event.preventDefault();
@@ -1968,11 +2045,30 @@ function NewChatScreen({
               rows={9}
               placeholder={
                 mode === "import"
-                  ? "Paste Markdown here — nothing is sent to the model.\n\nEquations like $\\nabla_\\theta L$ render automatically."
+                  ? "Paste Markdown here. Equations like $\\nabla_\\theta L$ render automatically."
                   : "What are you trying to understand? Include as much context as you like."
               }
               aria-label={mode === "import" ? "Markdown to import" : "Question for Locus"}
             />
+          )}
+          {mode === "import" && (
+            <>
+              <label className="start-card__math-repair">
+                <input
+                  type="checkbox"
+                  checked={fixMath}
+                  disabled={repairingMath}
+                  onChange={(event) => {
+                    setFixMath(event.target.checked);
+                    setMathRepairError("");
+                  }}
+                />
+                Fix math formatting (Markdown / KaTeX)
+              </label>
+              {mathRepairError && (
+                <p className="start-card__repair-error" role="alert">{mathRepairError}</p>
+              )}
+            </>
           )}
           <div className="start-card__footer">
             {mode === "ask" ? (
@@ -1988,7 +2084,24 @@ function NewChatScreen({
                 reasoningAriaLabel="Reasoning effort for new chat"
               />
             ) : mode === "import" ? (
-              <span>Saved without a model call</span>
+              fixMath ? (
+                <fieldset className="start-card__repair-model" disabled={repairingMath}>
+                  <ModelPicker
+                    provider={provider}
+                    modelOptions={modelOptions}
+                    value={repairModel}
+                    onChange={(value) => {
+                      setRepairModelOverride({ provider: providerRef, model: value });
+                      setRepairEffort((effort) => compatibleReasoningEffort(provider, value, effort));
+                    }}
+                    reasoningEffort={repairEffort}
+                    onReasoningEffortChange={setRepairEffort}
+                    ariaLabel="Model for math repair"
+                    reasoningAriaLabel="Reasoning effort for math repair"
+                  />
+                  <small>The selected provider receives the pasted Markdown.</small>
+                </fieldset>
+              ) : <span>Saved without a model call</span>
             ) : (
               <span>
                 {pdfUploading
@@ -2002,6 +2115,11 @@ function NewChatScreen({
                       : "Converted with Mistral OCR"}
               </span>
             )}
+            {mode === "import" && repairingMath && (
+              <button className="start-card__stop-repair" type="button" onClick={() => void stopMathRepair()}>
+                Stop
+              </button>
+            )}
             <button
               className="primary-button"
               type="button"
@@ -2013,12 +2131,12 @@ function NewChatScreen({
                     pdfInspecting ||
                     pdfAvailable === false ||
                     (pdfScope === "range" && !pdfRangeValid)
-                  : !content.trim() || (mode === "ask" && !model.trim())
+                  : repairingMath || !content.trim() || needsModel
               }
               onClick={() => void submitNewChat()}
             >
               {mode === "import"
-                ? "Create from Markdown"
+                ? repairingMath ? "Fixing math…" : "Create from Markdown"
                 : mode === "pdf"
                   ? pdfUploading
                     ? "Starting…"
@@ -2028,7 +2146,9 @@ function NewChatScreen({
                         ? "Convert selected pages"
                         : "Convert PDF"
                   : "Start conversation"}
-              <ChevronRight size={16} />
+              {mode === "import" && repairingMath
+                ? <LoaderCircle className="spin" size={16} />
+                : <ChevronRight size={16} />}
             </button>
           </div>
         </section>
@@ -5314,13 +5434,19 @@ export default function App({
     );
     try {
       const settings = workspaceRef.current.settings;
+      const rewriteProvider = providerKind(settings.rewriteProvider);
+      const rewriteModel = settings.rewriteModels[settings.rewriteProvider] ||
+        DEFAULT_PROVIDER_MODELS[rewriteProvider];
       const result = await modelRequest(
         requestId,
         {
           provider: settings.rewriteProvider,
-          model: settings.rewriteModels[settings.rewriteProvider] ||
-            DEFAULT_PROVIDER_MODELS[providerKind(settings.rewriteProvider)],
-          reasoningEffort: settings.rewriteReasoningEfforts[settings.rewriteProvider] || "high",
+          model: rewriteModel,
+          reasoningEffort: compatibleReasoningEffort(
+            rewriteProvider,
+            rewriteModel,
+            settings.rewriteReasoningEfforts[settings.rewriteProvider] || "high",
+          ),
           maxOutputTokens: settings.maxOutputTokens,
           customInstructions: instructionsForPurpose(settings, "rewrite"),
           context: [
@@ -6656,12 +6782,9 @@ export default function App({
 
   const selectModel = (model: string) => {
     setWorkspace((current) => {
-      const reasoningEffort =
-        providerKind(current.settings.provider) === "openai" &&
-        current.settings.reasoningEffort === "max" &&
-        !model.startsWith("gpt-5.6")
-          ? "xhigh"
-          : current.settings.reasoningEffort;
+      const reasoningEffort = compatibleReasoningEffort(
+        providerKind(current.settings.provider), model, current.settings.reasoningEffort,
+      );
       return {
         ...current,
         settings: {
@@ -7433,11 +7556,13 @@ export default function App({
           onOpenSidebar={openSidebar}
           categories={workspace.categories}
           provider={chatProviderKind}
+          providerRef={workspace.settings.provider}
           modelOptions={providerModels}
           model={workspace.settings.model}
           onModelChange={selectModel}
           reasoningEffort={workspace.settings.reasoningEffort}
           onReasoningEffortChange={selectReasoningEffort}
+          maxOutputTokens={workspace.settings.maxOutputTokens}
           sendShortcut={workspace.settings.sendShortcut}
         />
       ) : (

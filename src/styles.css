@@ -5176,6 +5176,50 @@ body.resizing-drawer {
   flex: 0 1 auto;
 }
 
+.start-card__math-repair {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  margin: 0 0 10px 6px;
+  color: var(--ink);
+  font-size: 11px;
+  cursor: pointer;
+}
+
+.start-card__math-repair input {
+  margin: 0;
+  accent-color: var(--accent);
+}
+
+.start-card__repair-model {
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.start-card__repair-model small {
+  display: block;
+  margin-top: 4px;
+  color: var(--muted);
+  font-size: 10px;
+}
+
+.start-card__repair-error {
+  margin: 0 0 10px 6px;
+  color: var(--danger);
+  font-size: 11px;
+}
+
+.start-card__stop-repair {
+  padding: 6px 10px;
+  color: var(--ink);
+  background: transparent;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  cursor: pointer;
+}
+
 .primary-button {
   display: flex;
   min-height: 36px;

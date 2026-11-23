@@ -14,6 +14,7 @@ import {
 import { useEffect, useMemo, useState } from "react";
 import {
   compatibleReasoningEffort,
+  supportsReasoningEffort,
 } from "../lib/providers";
 import type {
   ProviderConnectionSummary,
@@ -321,8 +322,8 @@ export function ProviderManagementView({
                       ) : (
                         <><input aria-label={`${FEATURE_LABELS[feature].label} model`} value={model} list={`provider-models-${feature}`} onChange={(event) => setFeatureModel(feature, event.target.value)} placeholder="Model ID" spellCheck={false} /><datalist id={`provider-models-${feature}`}>{models.map((option) => <option key={option.id} value={option.id}>{option.name || option.id}</option>)}</datalist></>
                       )}
-                      <select aria-label={`${FEATURE_LABELS[feature].label} reasoning effort`} value={featureEffort(settings, feature, providerId)} onChange={(event) => setFeatureEffort(feature, event.target.value as ReasoningEffort)}>
-                        {REASONING_OPTIONS.map((option) => <option key={option.value} value={option.value} disabled={option.value === "max" && connection.kind === "openai" && !model.startsWith("gpt-5.6")}>{option.label} reasoning</option>)}
+                      <select aria-label={`${FEATURE_LABELS[feature].label} reasoning effort`} value={compatibleReasoningEffort(connection.kind, model, featureEffort(settings, feature, providerId))} onChange={(event) => setFeatureEffort(feature, event.target.value as ReasoningEffort)}>
+                        {REASONING_OPTIONS.map((option) => <option key={option.value} value={option.value} disabled={!supportsReasoningEffort(connection.kind, model, option.value)}>{option.label} reasoning</option>)}
                       </select>
                       {catalogLoading[providerId] ? <LoaderCircle className="auth-screen__spinner" size={13} /> : connection.kind !== "openai" && <button type="button" className="provider-route__refresh" onClick={() => void loadCatalog(providerId)} title="Reload model IDs"><RefreshCw size={13} /></button>}
                     </div>

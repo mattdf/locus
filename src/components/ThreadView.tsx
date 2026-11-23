@@ -54,7 +54,7 @@ import type {
 import { activeEditContent, childThreads, messagesForNode } from "../lib/tree";
 import { formatDuration, generationDetails } from "../lib/generation";
 import { applyMarkdownShortcut } from "../lib/textarea";
-import { compatibleReasoningEffort } from "../lib/providers";
+import { compatibleReasoningEffort, supportsReasoningEffort } from "../lib/providers";
 import { countTextTokens } from "../lib/tokenContext";
 import {
   createPdfSearchPages,
@@ -2167,11 +2167,7 @@ export function ThreadView({
                                 <option
                                   value={effort.value}
                                   key={effort.value}
-                                  disabled={
-                                    effort.value === "max" &&
-                                    provider === "openai" &&
-                                    !regenerationSettings.model.startsWith("gpt-5.6")
-                                  }
+                                  disabled={!supportsReasoningEffort(provider, regenerationSettings.model, effort.value)}
                                 >
                                   {effort.label}
                                 </option>

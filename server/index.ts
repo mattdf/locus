@@ -97,7 +97,7 @@ import {
   proxyPdfDocument,
   submitPdfImport,
 } from "./pdf-imports.ts";
-import { isBuiltInProviderId } from "../src/lib/providers.ts";
+import { isBuiltInProviderId, supportsReasoningEffort } from "../src/lib/providers.ts";
 import type {
   ContextNode,
   HighlightAnchor,
@@ -1144,12 +1144,13 @@ app.post("/api/respond", async (request, response, next) => {
       context?: ContextNode[];
       message?: string;
       anchor?: HighlightAnchor;
-      purpose?: "chat" | "definition" | "visualization" | "rewrite";
+      purpose?: "chat" | "definition" | "visualization" | "rewrite" | "markdown-math-repair";
       visualizationEngine?: "metapost" | "tikz";
     };
     const provider = body.provider ?? "openai";
     const model = body.model?.trim() ?? "gpt-5.6-sol";
-    const reasoningEffort = body.reasoningEffort ?? (model.startsWith("gpt-5.6") ? "max" : "xhigh");
+    const reasoningEffort = body.reasoningEffort ??
+      (supportsReasoningEffort("openai", model, "max") ? "max" : "xhigh");
     const maxOutputTokens = body.maxOutputTokens ?? 50_000;
     if (!body.requestId || !/^[a-zA-Z0-9_-]{16,128}$/.test(body.requestId)) {
       response.status(400).json({ error: "A valid request ID is required" });
@@ -1165,7 +1166,7 @@ app.post("/api/respond", async (request, response, next) => {
     }
     if (
       !allowedReasoningEfforts.has(reasoningEffort) ||
-      (provider === "openai" && reasoningEffort === "max" && !model.startsWith("gpt-5.6"))
+      (provider === "openai" && !supportsReasoningEffort("openai", model, reasoningEffort))
     ) {
       response.status(400).json({ error: "Unsupported reasoning effort for this model" });
       return;
@@ -1174,10 +1175,13 @@ app.post("/api/respond", async (request, response, next) => {
       response.status(400).json({ error: "The output-token limit must be a non-negative integer" });
       return;
     }
-    if (!Array.isArray(body.context) || !body.message?.trim()) {
+    if (!Array.isArray(body.context) || typeof body.message !== "string" || !body.message.trim()) {
       response.status(400).json({ error: "Context and message are required" });
       return;
     }
+    const purpose = body.purpose === "visualization" || body.purpose === "definition" ||
+      body.purpose === "rewrite" || body.purpose === "markdown-math-repair"
+      ? body.purpose : "chat";
     const totalCharacters = JSON.stringify(body.context).length + body.message.length;
     if (totalCharacters > 800_000) {
       response.status(413).json({ error: "This context is too large for one request" });
@@ -1234,14 +1238,7 @@ app.post("/api/respond", async (request, response, next) => {
           maxOutputTokens,
           customInstructions: body.customInstructions ?? "",
           anchor: body.anchor,
-          purpose:
-            body.purpose === "visualization"
-              ? "visualization"
-              : body.purpose === "definition"
-                ? "definition"
-                : body.purpose === "rewrite"
-                  ? "rewrite"
-                  : "chat",
+          purpose,
           visualizationEngine:
             body.purpose === "visualization" && body.visualizationEngine === "tikz"
               ? "tikz"

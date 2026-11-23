@@ -13,6 +13,7 @@ import {
   saveProviderApiKey,
   type ProviderCredentialStatus,
 } from "./providers.ts";
+import { MARKDOWN_MATH_REPAIR_FORMAT, MARKDOWN_MATH_REPAIR_PROMPT } from "./markdown-repair.ts";
 
 const SYSTEM_PROMPT_FILE = path.resolve("SYSTEM_PROMPT.md");
 const VISUALIZATION_PROMPT_FILE = path.resolve("VISUALIZATION_PROMPT.md");
@@ -81,7 +82,7 @@ export interface RespondInput {
   maxOutputTokens: number;
   customInstructions: string;
   anchor?: HighlightAnchor;
-  purpose?: "chat" | "definition" | "visualization" | "rewrite";
+  purpose?: "chat" | "definition" | "visualization" | "rewrite" | "markdown-math-repair";
   visualizationEngine?: "metapost" | "tikz";
   apiKey?: string;
 }
@@ -155,6 +156,9 @@ async function streamOpenAIResponse(
       ...(input.maxOutputTokens === 0
         ? {}
         : { max_output_tokens: input.maxOutputTokens }),
+      ...(input.purpose === "markdown-math-repair"
+        ? { text: { format: MARKDOWN_MATH_REPAIR_FORMAT }, store: false }
+        : {}),
       stream: true,
     },
     { signal },
@@ -365,12 +369,17 @@ export async function streamResponse(
   onDelta: (delta: string) => void,
   signal?: AbortSignal,
 ): Promise<TokenUsage | null> {
-  const basePrompt = input.purpose === "visualization"
-    ? await readPromptFile(VISUALIZATION_PROMPT_FILE, "VISUALIZATION_PROMPT.md")
-    : input.purpose === "rewrite"
-      ? await readPromptFile(SOURCE_REWRITE_PROMPT_FILE, "SOURCE_REWRITE_PROMPT.md")
-      : await readPromptFile(SYSTEM_PROMPT_FILE, "SYSTEM_PROMPT.md");
-  const prompt = buildPrompt(input, basePrompt);
+  let prompt: ReturnType<typeof buildPrompt>;
+  if (input.purpose === "markdown-math-repair") {
+    prompt = { instructions: MARKDOWN_MATH_REPAIR_PROMPT, request: input.message };
+  } else {
+    const basePrompt = input.purpose === "visualization"
+      ? await readPromptFile(VISUALIZATION_PROMPT_FILE, "VISUALIZATION_PROMPT.md")
+      : input.purpose === "rewrite"
+        ? await readPromptFile(SOURCE_REWRITE_PROMPT_FILE, "SOURCE_REWRITE_PROMPT.md")
+        : await readPromptFile(SYSTEM_PROMPT_FILE, "SYSTEM_PROMPT.md");
+    prompt = buildPrompt(input, basePrompt);
+  }
   if (input.provider === "openai") {
     return streamOpenAIResponse(input, prompt.instructions, prompt.request, onDelta, signal);
   }

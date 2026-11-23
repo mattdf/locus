@@ -25,6 +25,7 @@ import {
 import type { TokenUsage } from "./openai.ts";
 import { calculateGenerationCost } from "./pricing.ts";
 import { createProviderClient } from "./providers.ts";
+import { applyExactMarkdownEdits, nthOccurrence, validateKatex } from "./markdown-repair.ts";
 import {
   getPdfRepairInstanceSettings,
 } from "./instance-settings.ts";
@@ -275,42 +276,11 @@ function outputSchema() {
   } as const;
 }
 
-function nthOccurrence(source: string, needle: string, occurrence: number): number {
-  if (!needle || !Number.isSafeInteger(occurrence) || occurrence < 1) return -1;
-  let cursor = 0;
-  for (let index = 1; index <= occurrence; index += 1) {
-    const found = source.indexOf(needle, cursor);
-    if (found < 0) return -1;
-    if (index === occurrence) return found;
-    cursor = found + Math.max(1, needle.length);
-  }
-  return -1;
-}
-
 export function applyExactRepairEdits(source: string, edits: RepairEdit[]): string {
-  const replacements = edits.map((edit, index) => {
-    if (!edit.before) throw new PdfRepairError(`Repair edit ${index + 1} has an empty source`);
-    if (edit.confidence !== "high") {
-      throw new PdfRepairError(`Repair edit ${index + 1} is not high confidence`);
-    }
-    const start = nthOccurrence(source, edit.before, edit.occurrence);
-    if (start < 0) {
-      throw new PdfRepairError(`Repair edit ${index + 1} no longer matches the OCR page`);
-    }
-    return { start, end: start + edit.before.length, value: edit.after };
-  }).sort((left, right) => left.start - right.start);
-  for (let index = 1; index < replacements.length; index += 1) {
-    if (replacements[index].start < replacements[index - 1].end) {
-      throw new PdfRepairError("The repair model returned overlapping edits");
-    }
+  if (edits.some((edit) => edit.confidence !== "high")) {
+    throw new PdfRepairError("A repair edit is not high confidence");
   }
-  let output = "";
-  let cursor = 0;
-  for (const replacement of replacements) {
-    output += source.slice(cursor, replacement.start) + replacement.value;
-    cursor = replacement.end;
-  }
-  return output + source.slice(cursor);
+  return applyExactMarkdownEdits(source, edits);
 }
 
 interface MarkdownBoundaryBlock {
@@ -513,24 +483,6 @@ function validateSemanticStability(source: string, candidate: string): void {
 }
 
 type MarkdownNode = { type?: string; value?: string; children?: MarkdownNode[] };
-
-function validateKatex(markdown: string): number {
-  const tree = unified().use(remarkParse).use(remarkGfm).use(remarkMath).parse(markdown) as MarkdownNode;
-  let count = 0;
-  const visit = (node: MarkdownNode) => {
-    if ((node.type === "math" || node.type === "inlineMath") && typeof node.value === "string") {
-      katex.renderToString(node.value, {
-        ...KATEX_RENDER_OPTIONS,
-        displayMode: node.type === "math",
-        throwOnError: true,
-      });
-      count += 1;
-    }
-    node.children?.forEach(visit);
-  };
-  visit(tree);
-  return count;
-}
 
 function katexDiagnostics(markdown: string, limit = 8): string[] {
   const tree = unified().use(remarkParse).use(remarkGfm).use(remarkMath).parse(markdown) as MarkdownNode;
