@@ -2203,6 +2203,8 @@ export default function App({
   } | null>(null);
   const [newMode, setNewMode] = useState<"ask" | "import">("ask");
   const [sidebarOpen, setSidebarOpen] = useState(false);
+  const [mainSearchHost, setMainSearchHost] = useState<HTMLSpanElement | null>(null);
+  const [branchSearchHost, setBranchSearchHost] = useState<HTMLSpanElement | null>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [studyToolsOpen, setStudyToolsOpen] = useState<StudyToolsTab | null>(null);
   const [accountSettingsOpen, setAccountSettingsOpen] = useState(false);
@@ -7616,6 +7618,7 @@ export default function App({
               )}
             </div>
             <div className="pane-header__actions">
+              <span className="thread-search-host" ref={setMainSearchHost} />
               <button
                 className="icon-button"
                 type="button"
@@ -7700,6 +7703,7 @@ export default function App({
           <ThreadView
             chat={activeChat}
             node={leftPaneNode}
+            searchButtonHost={mainSearchHost}
             pdfImportProgress={
               leftPaneIsRoot && activeChat.source?.kind === "pdf"
                 ? pdfImportProgressByJob[activeChat.source.jobId]
@@ -7942,6 +7946,7 @@ export default function App({
               )}
             </div>
             <div className="focus-header__actions">
+              <span className="thread-search-host" ref={setBranchSearchHost} />
               <button
                 className="icon-button"
                 type="button"
@@ -8023,6 +8028,7 @@ export default function App({
           <ThreadView
             chat={activeChat}
             node={sideNode}
+            searchButtonHost={branchSearchHost}
             side
             provider={chatProviderKind}
             modelOptions={providerModels}

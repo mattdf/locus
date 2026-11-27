@@ -1716,7 +1716,7 @@ a:focus-visible {
   font-size: 8px;
 }
 
-.pdf-document-search {
+.thread-search {
   position: absolute;
   z-index: 20;
   top: calc(100% + 6px);
@@ -1733,7 +1733,35 @@ a:focus-visible {
   box-shadow: 0 18px 50px rgba(35, 44, 41, 0.18);
 }
 
-.pdf-document-search > header {
+.thread-search.thread-search--in-pane {
+  z-index: 30;
+  top: 6px;
+  right: 18px;
+  left: auto;
+}
+
+.thread-search-host:empty {
+  display: none;
+}
+
+.thread-search-host > button[aria-expanded="true"] {
+  color: var(--accent);
+  background: var(--accent-soft);
+}
+
+.thread-search button {
+  color: inherit;
+  background: transparent;
+  border: 0;
+  cursor: pointer;
+}
+
+.thread-search button:disabled {
+  opacity: .32;
+  cursor: default;
+}
+
+.thread-search > header {
   display: flex;
   align-items: baseline;
   justify-content: space-between;
@@ -1741,16 +1769,16 @@ a:focus-visible {
   padding: 13px 14px 8px;
 }
 
-.pdf-document-search > header strong {
+.thread-search > header strong {
   font-size: 11px;
 }
 
-.pdf-document-search > header span {
+.thread-search > header span {
   color: var(--muted);
   font-size: 8px;
 }
 
-.pdf-document-search > form {
+.thread-search > form {
   display: grid;
   grid-template-columns: auto minmax(0, 1fr) 28px 28px;
   align-items: center;
@@ -1763,12 +1791,12 @@ a:focus-visible {
   border-radius: 7px;
 }
 
-.pdf-document-search > form:focus-within {
+.thread-search > form:focus-within {
   border-color: var(--accent);
   box-shadow: 0 0 0 2px var(--accent-soft);
 }
 
-.pdf-document-search > form input {
+.thread-search > form input {
   min-width: 0;
   height: 34px;
   padding: 4px 5px;
@@ -1780,7 +1808,7 @@ a:focus-visible {
   font-size: 10px;
 }
 
-.pdf-document-search > form button {
+.thread-search > form button {
   display: grid;
   width: 27px;
   height: 27px;
@@ -1789,19 +1817,19 @@ a:focus-visible {
   border-radius: 5px;
 }
 
-.pdf-document-search > form button:hover:not(:disabled) {
+.thread-search > form button:hover:not(:disabled) {
   color: var(--accent);
   background: var(--accent-soft);
 }
 
-.pdf-document-search__items {
+.thread-search__items {
   min-height: 0;
   padding: 0 5px 7px;
   overflow-y: auto;
   scrollbar-width: thin;
 }
 
-.pdf-document-search__items > p {
+.thread-search__items > p {
   margin: 0;
   padding: 22px 15px 25px;
   color: var(--muted);
@@ -1810,7 +1838,7 @@ a:focus-visible {
   text-align: center;
 }
 
-.pdf-document-search__items > button {
+.thread-search__items > button {
   display: grid;
   width: 100%;
   gap: 3px;
@@ -1819,19 +1847,19 @@ a:focus-visible {
   text-align: left;
 }
 
-.pdf-document-search__items > button:hover,
-.pdf-document-search__items > button.is-current {
+.thread-search__items > button:hover,
+.thread-search__items > button.is-current {
   color: var(--accent);
   background: var(--accent-soft);
 }
 
-.pdf-document-search__items > button small {
+.thread-search__items > button small {
   color: var(--muted);
   font-size: 8px;
   font-weight: 750;
 }
 
-.pdf-document-search__items > button span {
+.thread-search__items > button span {
   display: -webkit-box;
   overflow: hidden;
   color: var(--ink);
@@ -1842,12 +1870,12 @@ a:focus-visible {
   -webkit-line-clamp: 2;
 }
 
-.pdf-document-search__items > button span strong {
+.thread-search__items > button span strong {
   color: var(--accent);
   font-weight: 850;
 }
 
-.pdf-document-search > footer {
+.thread-search > footer {
   padding: 8px 11px;
   color: var(--muted);
   background: color-mix(in srgb, var(--paper) 90%, var(--canvas));
@@ -1856,11 +1884,11 @@ a:focus-visible {
   line-height: 1.4;
 }
 
-.pdf-search-target {
-  animation: pdf-search-target 2.2s ease-out;
+.thread-search-target {
+  animation: thread-search-target 2.2s ease-out;
 }
 
-@keyframes pdf-search-target {
+@keyframes thread-search-target {
   0%, 35% { background: rgba(240, 196, 89, 0.34); }
   100% { background: transparent; }
 }
@@ -8139,10 +8167,14 @@ body.resizing-drawer {
     max-height: 62vh;
   }
 
-  .pdf-document-search {
+  .thread-search {
     left: 10px;
     width: calc(100% - 20px);
     max-height: 68vh;
+  }
+
+  .thread-search.thread-search--in-pane {
+    right: 10px;
   }
 
   .thread-composer-wrap {
@@ -8616,25 +8648,25 @@ body.resizing-drawer {
 
 .app-shell[data-theme="dark"] .pdf-document-nav__pages input,
 .app-shell[data-theme="dark"] .pdf-document-toc,
-.app-shell[data-theme="dark"] .pdf-document-search {
+.app-shell[data-theme="dark"] .thread-search {
   color: #d8e0dc;
   background: #1d2421;
   border-color: #3a443f;
 }
 
 .app-shell[data-theme="dark"] .pdf-document-toc > input,
-.app-shell[data-theme="dark"] .pdf-document-search > form {
+.app-shell[data-theme="dark"] .thread-search > form {
   color: #d8e0dc;
   background: #171d1a;
   border-color: #3a443f;
 }
 
-.app-shell[data-theme="dark"] .pdf-document-search__items > button span,
-.app-shell[data-theme="dark"] .pdf-document-search > form input {
+.app-shell[data-theme="dark"] .thread-search__items > button span,
+.app-shell[data-theme="dark"] .thread-search > form input {
   color: #d8e0dc;
 }
 
-.app-shell[data-theme="dark"] .pdf-document-search > footer {
+.app-shell[data-theme="dark"] .thread-search > footer {
   background: #202724;
   border-color: #343d39;
 }

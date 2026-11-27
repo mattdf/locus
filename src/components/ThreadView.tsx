@@ -23,6 +23,7 @@ import {
   useCallback,
   useDeferredValue,
   useEffect,
+  useId,
   useLayoutEffect,
   useMemo,
   useRef,
@@ -60,6 +61,7 @@ import {
   createPdfSearchPages,
   searchPdfPages,
 } from "../lib/pdfVirtualization";
+import { literalSearch, searchTextSections } from "../lib/textSearch";
 import { Composer } from "./Composer";
 import { MarkdownMessage, type LinkedAnchor } from "./MarkdownMessage";
 import { MODEL_OPTIONS, REASONING_OPTIONS } from "./ModelPicker";
@@ -71,26 +73,21 @@ const EMPTY_DEFINITIONS: InlineDefinition[] = [];
 const EMPTY_VISUALIZATIONS: InlineVisualization[] = [];
 const EMPTY_INLINE_ELABORATIONS: InlineElaboration[] = [];
 
-function highlightPdfSearchMatches(text: string, rawQuery: string): ReactNode {
-  const query = rawQuery.trim();
-  if (!query) return text;
+function highlightSearchMatches(text: string, rawQuery: string): ReactNode {
+  if (!rawQuery.trim()) return text;
 
-  const searchable = text.toLocaleLowerCase();
-  const normalizedQuery = query.toLocaleLowerCase();
   const parts: ReactNode[] = [];
   let cursor = 0;
-  let matchIndex = searchable.indexOf(normalizedQuery);
-
-  while (matchIndex >= 0) {
+  for (const match of text.matchAll(literalSearch(rawQuery))) {
+    const matchIndex = match.index;
     if (matchIndex > cursor) parts.push(text.slice(cursor, matchIndex));
-    const matchEnd = matchIndex + query.length;
+    const matchEnd = matchIndex + match[0].length;
     parts.push(
       <strong key={`${matchIndex}-${matchEnd}`}>
         {text.slice(matchIndex, matchEnd)}
       </strong>,
     );
     cursor = matchEnd;
-    matchIndex = searchable.indexOf(normalizedQuery, matchEnd);
   }
 
   if (!parts.length) return text;
@@ -149,6 +146,7 @@ function pdfPageAtReadingLine(
 interface ThreadViewProps {
   chat: ChatTree;
   node: ThreadNode;
+  searchButtonHost?: HTMLElement | null;
   side?: boolean;
   readOnly?: boolean;
   initialPdfPage?: number;
@@ -480,6 +478,7 @@ function RevisionSwitcher({
 export function ThreadView({
   chat,
   node,
+  searchButtonHost,
   side,
   readOnly = false,
   initialPdfPage,
@@ -536,8 +535,9 @@ export function ThreadView({
   const visualizationScrollFrame = useRef<number | null>(null);
   const pdfJumpCleanupRef = useRef<(() => void) | null>(null);
   const pdfJumpPageRef = useRef<number | null>(null);
-  const pdfSearchFocusFrameRef = useRef<number | null>(null);
-  const pdfSearchFocusTimerRef = useRef<number | null>(null);
+  const searchFocusFrameRef = useRef<number | null>(null);
+  const searchFocusTimerRef = useRef<number | null>(null);
+  const searchTargetRef = useRef<HTMLElement | null>(null);
   const currentPdfPageRef = useRef(1);
   const pdfViewportAnchorRef = useRef<{ page: number; top: number } | null>(null);
   const [editingMessageId, setEditingMessageId] = useState<string | null>(null);
@@ -574,9 +574,9 @@ export function ThreadView({
   const [pdfTocError, setPdfTocError] = useState<string | null>(null);
   const [pdfTocQuery, setPdfTocQuery] = useState("");
   const [pdfTocCenterRequest, setPdfTocCenterRequest] = useState(0);
-  const [pdfSearchOpen, setPdfSearchOpen] = useState(false);
-  const [pdfSearchQuery, setPdfSearchQuery] = useState("");
-  const [pdfSearchActiveIndex, setPdfSearchActiveIndex] = useState(-1);
+  const [searchOpen, setSearchOpen] = useState(false);
+  const [searchQuery, setSearchQuery] = useState("");
+  const [searchActiveIndex, setSearchActiveIndex] = useState(-1);
   const [pdfFurniture, setPdfFurniture] = useState<PdfPageFurniture[]>([]);
   const [pdfTokenCount, setPdfTokenCount] = useState<number | null>(null);
   const [pdfTokenCountError, setPdfTokenCountError] = useState(false);
@@ -587,7 +587,10 @@ export function ThreadView({
     pdfSource ? boundedInitialPdfPage : null,
   );
   const pdfNavigationRef = useRef<HTMLDivElement>(null);
-  const pdfSearchInputRef = useRef<HTMLInputElement>(null);
+  const searchPanelRef = useRef<HTMLElement>(null);
+  const searchInputRef = useRef<HTMLInputElement>(null);
+  const searchButtonRef = useRef<HTMLButtonElement>(null);
+  const searchPanelId = useId();
   const [collapsedPdfComposerNodeId, setCollapsedPdfComposerNodeId] = useState<
     string | null
   >(() => (pdfSource && !side ? node.id : null));
@@ -600,11 +603,30 @@ export function ThreadView({
     () => createPdfSearchPages(pdfMarkdown, pdfPageStart),
     [pdfMarkdown, pdfPageStart],
   );
-  const deferredPdfSearchQuery = useDeferredValue(pdfSearchQuery);
-  const pdfSearchResult = useMemo(
-    () => searchPdfPages(pdfSearchPages, deferredPdfSearchQuery, 300),
-    [deferredPdfSearchQuery, pdfSearchPages],
+  const deferredSearchQuery = useDeferredValue(searchQuery);
+  const canSearchThread = Boolean(
+    searchButtonHost && !pdfSource &&
+    !(node.id === chat.rootId && chat.source?.kind === "pdf" && chat.source.status === "importing"),
   );
+  const pdfSearchResult = useMemo(
+    () => searchPdfPages(pdfSearchPages, searchOpen ? deferredSearchQuery : "", 300),
+    [deferredSearchQuery, pdfSearchPages, searchOpen],
+  );
+  const threadSearchResult = useMemo(() => {
+    const sections = !canSearchThread || !searchOpen || !deferredSearchQuery.trim()
+      ? []
+      : messages.map((message, index) => ({
+          id: message.id,
+          content: message.content,
+          label: message.role === "source"
+            ? "Imported source"
+            : `Message ${index + 1} · ${message.role === "user" ? "You" : "Locus"}`,
+        }));
+    return searchTextSections(sections, deferredSearchQuery, 300);
+  }, [canSearchThread, deferredSearchQuery, messages, searchOpen]);
+  const searchResult = pdfSource ? pdfSearchResult : threadSearchResult;
+  const searchReady = deferredSearchQuery === searchQuery;
+  const searchLabel = pdfSource ? "Search PDF" : "Search this thread";
   const pdfComposerCollapsed =
     Boolean(pdfSource && !side) && collapsedPdfComposerNodeId === node.id;
   const linkedAnchorsByMessage = useMemo(() => {
@@ -703,9 +725,9 @@ export function ThreadView({
     setPdfTocOpen(false);
     setPdfTocError(null);
     setPdfTocQuery("");
-    setPdfSearchOpen(false);
-    setPdfSearchQuery("");
-    setPdfSearchActiveIndex(-1);
+    setSearchOpen(false);
+    setSearchQuery("");
+    setSearchActiveIndex(-1);
     setCollapsedPdfComposerNodeId(pdfSource && !side ? node.id : null);
     if (!pdfSource) return;
     const controller = new AbortController();
@@ -902,21 +924,26 @@ export function ThreadView({
   ]);
 
   useEffect(() => {
-    if (!pdfTocOpen && !pdfSearchOpen) return;
+    if (!pdfTocOpen && !searchOpen) return;
     const closeOnOutsidePointer = (event: PointerEvent) => {
       if (
         event.target instanceof Node &&
-        pdfNavigationRef.current?.contains(event.target)
+        (pdfNavigationRef.current?.contains(event.target) ||
+          searchPanelRef.current?.contains(event.target) ||
+          searchButtonRef.current?.contains(event.target))
       ) {
         return;
       }
       setPdfTocOpen(false);
-      setPdfSearchOpen(false);
+      setSearchOpen(false);
     };
     const closeOnEscape = (event: KeyboardEvent) => {
       if (event.key !== "Escape") return;
+      if (searchPanelRef.current?.contains(document.activeElement)) {
+        searchButtonRef.current?.focus();
+      }
       setPdfTocOpen(false);
-      setPdfSearchOpen(false);
+      setSearchOpen(false);
     };
     document.addEventListener("pointerdown", closeOnOutsidePointer);
     document.addEventListener("keydown", closeOnEscape);
@@ -924,37 +951,61 @@ export function ThreadView({
       document.removeEventListener("pointerdown", closeOnOutsidePointer);
       document.removeEventListener("keydown", closeOnEscape);
     };
-  }, [pdfSearchOpen, pdfTocOpen]);
+  }, [searchOpen, pdfTocOpen]);
 
   useEffect(() => {
-    if (!pdfSource) return;
-    const openFullPdfSearch = (event: KeyboardEvent) => {
-      if (!(event.metaKey || event.ctrlKey) || event.altKey || event.key.toLowerCase() !== "f") {
+    if (!pdfSource && !canSearchThread) return;
+    const openSearch = (event: KeyboardEvent) => {
+      if (
+        event.defaultPrevented || !(event.metaKey || event.ctrlKey) ||
+        event.altKey || event.shiftKey || event.key.toLowerCase() !== "f"
+      ) {
         return;
       }
       const view = messagesRef.current?.closest<HTMLElement>(".thread-view");
-      const bounds = view?.getBoundingClientRect();
-      if (!view || !bounds || bounds.width <= 0 || bounds.height <= 0) return;
-      const focusedView =
-        document.activeElement instanceof Element
-          ? document.activeElement.closest<HTMLElement>(".thread-view")
-          : null;
-      if (focusedView && focusedView !== view) return;
+      const pane = view?.parentElement;
+      if (!view?.getClientRects().length || !pane) return;
+      const focus = document.activeElement;
+      if (focus?.closest("[aria-modal='true']")) return;
+      const focusedPane = (focus?.closest(".main-pane, .focus-drawer") ??
+        document.getSelection()?.anchorNode?.parentElement?.closest(".main-pane, .focus-drawer"));
+      if (focusedPane && focusedPane !== pane) return;
+      if (!focusedPane && side && document.querySelector(".main-pane > .thread-view")?.getClientRects().length) return;
       event.preventDefault();
       setPdfTocOpen(false);
-      setPdfSearchOpen(true);
+      setSearchOpen(true);
       window.requestAnimationFrame(() => {
-        pdfSearchInputRef.current?.focus();
-        pdfSearchInputRef.current?.select();
+        searchInputRef.current?.focus();
+        searchInputRef.current?.select();
       });
     };
-    document.addEventListener("keydown", openFullPdfSearch);
-    return () => document.removeEventListener("keydown", openFullPdfSearch);
-  }, [pdfSource?.documentId]);
+    document.addEventListener("keydown", openSearch);
+    return () => document.removeEventListener("keydown", openSearch);
+  }, [canSearchThread, pdfSource?.documentId, side]);
+
+  useLayoutEffect(() => {
+    if (searchOpen) searchInputRef.current?.focus();
+  }, [searchOpen]);
+
+  const clearSearchFocus = useCallback(() => {
+    if (searchFocusFrameRef.current !== null) {
+      window.cancelAnimationFrame(searchFocusFrameRef.current);
+      searchFocusFrameRef.current = null;
+    }
+    if (searchFocusTimerRef.current !== null) {
+      window.clearTimeout(searchFocusTimerRef.current);
+      searchFocusTimerRef.current = null;
+    }
+    searchTargetRef.current?.classList.remove("thread-search-target");
+    searchTargetRef.current = null;
+  }, []);
+
+  useEffect(() => clearSearchFocus, [clearSearchFocus, node.id]);
 
   useEffect(() => {
-    setPdfSearchActiveIndex(-1);
-  }, [deferredPdfSearchQuery]);
+    setSearchActiveIndex(-1);
+    clearSearchFocus();
+  }, [clearSearchFocus, deferredSearchQuery]);
 
   useLayoutEffect(() => {
     if (!pdfTocOpen || !pdfToc.length) return;
@@ -1269,12 +1320,6 @@ export function ThreadView({
         window.cancelAnimationFrame(visualizationScrollFrame.current);
       }
       pdfJumpCleanupRef.current?.();
-      if (pdfSearchFocusFrameRef.current !== null) {
-        window.cancelAnimationFrame(pdfSearchFocusFrameRef.current);
-      }
-      if (pdfSearchFocusTimerRef.current !== null) {
-        window.clearTimeout(pdfSearchFocusTimerRef.current);
-      }
     },
     [],
   );
@@ -1482,32 +1527,50 @@ export function ThreadView({
 
   };
 
-  const activatePdfSearchMatch = (requestedIndex: number) => {
-    if (!pdfSearchResult.matches.length) return;
-    const index =
-      (requestedIndex % pdfSearchResult.matches.length + pdfSearchResult.matches.length) %
-      pdfSearchResult.matches.length;
-    const match = pdfSearchResult.matches[index];
-    setPdfSearchActiveIndex(index);
+  const activateSearchMatch = (requestedIndex: number) => {
+    const { matches } = searchResult;
+    if (!searchReady || !matches.length) return;
+    const index = (requestedIndex % matches.length + matches.length) % matches.length;
+    const match = matches[index];
+    clearSearchFocus();
+    setSearchActiveIndex(index);
+    const showTarget = (target: HTMLElement, block: "center" | "start" = "center") => {
+      target.scrollIntoView({ behavior: "auto", block });
+      searchTargetRef.current = target;
+      target.classList.add("thread-search-target");
+      searchFocusTimerRef.current = window.setTimeout(clearSearchFocus, 2_200);
+    };
+
+    if ("section" in match) {
+      const article = messagesRef.current?.querySelector<HTMLElement>(
+        `article[data-message-id="${CSS.escape(match.section.id)}"]`,
+      );
+      if (!article) return;
+      const blocks = article.querySelectorAll<HTMLElement>(
+        ":scope > .markdown-message > [data-markdown-source-start][data-markdown-source-end]",
+      );
+      // The block offsets refer to stored Markdown, so a raw TeX hit can
+      // still locate the right rendered equation after delimiter normalization.
+      const block = Array.from(blocks).find((candidate) =>
+        match.index < Number(candidate.dataset.markdownSourceEnd) &&
+        match.index + match.length > Number(candidate.dataset.markdownSourceStart),
+      );
+      showTarget(block ?? article);
+      return;
+    }
+
     jumpToPdfPage(match.page);
-    if (pdfSearchFocusFrameRef.current !== null) {
-      window.cancelAnimationFrame(pdfSearchFocusFrameRef.current);
-    }
-    if (pdfSearchFocusTimerRef.current !== null) {
-      window.clearTimeout(pdfSearchFocusTimerRef.current);
-      pdfSearchFocusTimerRef.current = null;
-    }
     let attempts = 0;
-    const query = deferredPdfSearchQuery.trim().toLocaleLowerCase();
+    const pattern = literalSearch(deferredSearchQuery);
     const focusMatch = () => {
-      pdfSearchFocusFrameRef.current = null;
+      searchFocusFrameRef.current = null;
       const shell = messagesRef.current?.querySelector<HTMLElement>(
         `[data-pdf-page-shell="${match.page}"][data-pdf-page-active="true"]`,
       );
       if (!shell) {
         attempts += 1;
         if (attempts < 90) {
-          pdfSearchFocusFrameRef.current = window.requestAnimationFrame(focusMatch);
+          searchFocusFrameRef.current = window.requestAnimationFrame(focusMatch);
         }
         return;
       }
@@ -1517,31 +1580,18 @@ export function ThreadView({
       let remaining = match.pageOccurrence;
       let target: HTMLElement | null = null;
       for (const block of blocks) {
-        const text = (block.textContent ?? "").toLocaleLowerCase();
-        let blockMatches = 0;
-        let cursor = query ? text.indexOf(query) : -1;
-        while (cursor >= 0) {
-          blockMatches += 1;
-          cursor = text.indexOf(query, cursor + Math.max(1, query.length));
-        }
+        const blockMatches = (block.textContent ?? "").match(pattern)?.length ?? 0;
         if (blockMatches > remaining) {
           target = block;
           break;
         }
         remaining -= blockMatches;
       }
-      target ??= shell;
       pdfJumpCleanupRef.current?.();
-      target.scrollIntoView({ behavior: "auto", block: target === shell ? "start" : "center" });
-      if (target !== shell) {
-        target.classList.add("pdf-search-target");
-        pdfSearchFocusTimerRef.current = window.setTimeout(() => {
-          target?.classList.remove("pdf-search-target");
-          pdfSearchFocusTimerRef.current = null;
-        }, 2_200);
-      }
+      if (target) showTarget(target);
+      else shell.scrollIntoView({ behavior: "auto", block: "start" });
     };
-    pdfSearchFocusFrameRef.current = window.requestAnimationFrame(focusMatch);
+    searchFocusFrameRef.current = window.requestAnimationFrame(focusMatch);
   };
 
   const activePdfTocIndex = pdfToc.reduce((bestIndex, item, index) => {
@@ -1559,8 +1609,104 @@ export function ThreadView({
       )
     : indexedPdfToc;
 
+  const toggleSearch = () => {
+    setPdfTocOpen(false);
+    setSearchOpen((open) => !open);
+  };
+
+  const searchPanel = searchOpen && (
+    <section
+      className={`thread-search${pdfSource ? "" : " thread-search--in-pane"}`}
+      id={searchPanelId}
+      aria-label={searchLabel}
+      ref={searchPanelRef}
+    >
+      <header>
+        <strong>{pdfSource ? `Search all ${pdfSearchPages.length.toLocaleString()} pages` : searchLabel}</strong>
+        <span role="status">
+          {searchQuery.trim()
+            ? !searchReady ? "Searching…" : `${searchResult.total.toLocaleString()} ${searchResult.total === 1 ? "match" : "matches"}`
+            : "Cmd/Ctrl + F"}
+        </span>
+      </header>
+      <form onSubmit={(event) => {
+        event.preventDefault();
+        activateSearchMatch(searchActiveIndex + 1);
+      }}>
+        <Search size={13} aria-hidden="true" />
+        <input
+          ref={searchInputRef}
+          type="search"
+          value={searchQuery}
+          placeholder="Search text, equations, or code…"
+          aria-label={searchLabel}
+          onChange={(event) => setSearchQuery(event.target.value)}
+        />
+        <button
+          type="button"
+          aria-label="Previous search result"
+          disabled={!searchReady || !searchResult.matches.length}
+          onClick={() => activateSearchMatch(searchActiveIndex < 0 ? -1 : searchActiveIndex - 1)}
+        >
+          <ChevronUp size={13} />
+        </button>
+        <button
+          type="submit"
+          aria-label="Next search result"
+          disabled={!searchReady || !searchResult.matches.length}
+        >
+          <ChevronDown size={13} />
+        </button>
+      </form>
+      <div className="thread-search__items">
+        {!searchQuery.trim() ? (
+          <p>{pdfSource ? "Search includes pages outside the rendered window." : "Searches the current thread’s Markdown."}</p>
+        ) : !searchReady ? (
+          <p>Searching…</p>
+        ) : !searchResult.matches.length ? (
+          <p>{pdfSource ? "No matches in this PDF." : "No matches in this thread."}</p>
+        ) : (
+          searchResult.matches.map((match, index) => (
+            <button
+              type="button"
+              className={index === searchActiveIndex ? "is-current" : ""}
+              aria-current={index === searchActiveIndex || undefined}
+              key={`${"page" in match ? match.page : match.section.id}-${match.index}`}
+              onClick={() => activateSearchMatch(index)}
+            >
+              <small>{"page" in match ? `Page ${match.page}` : match.section.label}</small>
+              <span>{highlightSearchMatches(match.snippet, deferredSearchQuery)}</span>
+            </button>
+          ))
+        )}
+      </div>
+      {searchReady && searchResult.truncated && (
+        <footer>
+          Showing the first {searchResult.matches.length.toLocaleString()} of{" "}
+          {searchResult.total.toLocaleString()} matches. Refine the search to narrow it.
+        </footer>
+      )}
+    </section>
+  );
+
   return (
     <div className={`thread-view ${side ? "thread-view--side" : ""}`}>
+      {canSearchThread && searchButtonHost && createPortal(
+        <button
+          className="icon-button"
+          type="button"
+          ref={searchButtonRef}
+          aria-label={searchLabel}
+          title={searchLabel}
+          aria-expanded={searchOpen}
+          aria-controls={searchPanelId}
+          onClick={toggleSearch}
+        >
+          <Search size={16} />
+        </button>,
+        searchButtonHost,
+      )}
+      {canSearchThread && searchPanel}
       {pdfSource && (
         <div className="pdf-document-nav" ref={pdfNavigationRef}>
           <div className="pdf-document-nav__summary">
@@ -1574,7 +1720,7 @@ export function ThreadView({
                 if (!pdfTocOpen) {
                   setPdfTocCenterRequest((request) => request + 1);
                 }
-                setPdfSearchOpen(false);
+                setSearchOpen(false);
                 setPdfTocOpen(!pdfTocOpen);
               }}
             >
@@ -1584,16 +1730,11 @@ export function ThreadView({
             <button
               className="pdf-document-nav__contents"
               type="button"
-              aria-label="Search PDF"
-              aria-expanded={pdfSearchOpen}
-              aria-controls={`pdf-search-${pdfSource.documentId}`}
-              onClick={() => {
-                setPdfTocOpen(false);
-                setPdfSearchOpen((open) => !open);
-                if (!pdfSearchOpen) {
-                  window.requestAnimationFrame(() => pdfSearchInputRef.current?.focus());
-                }
-              }}
+              ref={searchButtonRef}
+              aria-label={searchLabel}
+              aria-expanded={searchOpen}
+              aria-controls={searchPanelId}
+              onClick={toggleSearch}
             >
               <Search size={14} />
               <span>Search</span>
@@ -1702,92 +1843,7 @@ export function ThreadView({
               </div>
             </section>
           )}
-          {pdfSearchOpen && (
-            <section
-              className="pdf-document-search"
-              id={`pdf-search-${pdfSource.documentId}`}
-              aria-label="Search the entire PDF"
-            >
-              <header>
-                <strong>Search all {pdfSearchPages.length.toLocaleString()} pages</strong>
-                <span>
-                  {pdfSearchQuery.trim()
-                    ? deferredPdfSearchQuery !== pdfSearchQuery
-                      ? "Searching…"
-                      : `${pdfSearchResult.total.toLocaleString()} match${pdfSearchResult.total === 1 ? "" : "es"}`
-                    : "Cmd/Ctrl + F"}
-                </span>
-              </header>
-              <form
-                onSubmit={(event) => {
-                  event.preventDefault();
-                  activatePdfSearchMatch(
-                    pdfSearchActiveIndex < 0 ? 0 : pdfSearchActiveIndex + 1,
-                  );
-                }}
-              >
-                <Search size={13} aria-hidden="true" />
-                <input
-                  ref={pdfSearchInputRef}
-                  type="search"
-                  value={pdfSearchQuery}
-                  placeholder="Search text, equations, or code…"
-                  aria-label="Search the entire imported PDF"
-                  onChange={(event) => setPdfSearchQuery(event.target.value)}
-                />
-                <button
-                  type="button"
-                  aria-label="Previous PDF search result"
-                  disabled={!pdfSearchResult.matches.length}
-                  onClick={() =>
-                    activatePdfSearchMatch(
-                      pdfSearchActiveIndex < 0
-                        ? pdfSearchResult.matches.length - 1
-                        : pdfSearchActiveIndex - 1,
-                    )
-                  }
-                >
-                  <ChevronUp size={13} />
-                </button>
-                <button
-                  type="submit"
-                  aria-label="Next PDF search result"
-                  disabled={!pdfSearchResult.matches.length}
-                >
-                  <ChevronDown size={13} />
-                </button>
-              </form>
-              <div className="pdf-document-search__items">
-                {!pdfSearchQuery.trim() ? (
-                  <p>Search uses the full imported Markdown, including pages outside the rendered window.</p>
-                ) : deferredPdfSearchQuery !== pdfSearchQuery ? (
-                  <p>Searching the document…</p>
-                ) : !pdfSearchResult.matches.length ? (
-                  <p>No matches in this PDF.</p>
-                ) : (
-                  pdfSearchResult.matches.map((match, index) => (
-                    <button
-                      type="button"
-                      className={index === pdfSearchActiveIndex ? "is-current" : ""}
-                      key={`${match.page}-${match.index}`}
-                      onClick={() => activatePdfSearchMatch(index)}
-                    >
-                      <small>Page {match.page}</small>
-                      <span>
-                        {highlightPdfSearchMatches(match.snippet, deferredPdfSearchQuery)}
-                      </span>
-                    </button>
-                  ))
-                )}
-              </div>
-              {pdfSearchResult.truncated && (
-                <footer>
-                  Showing the first {pdfSearchResult.matches.length.toLocaleString()} of{" "}
-                  {pdfSearchResult.total.toLocaleString()} matches. Refine the search to narrow it.
-                </footer>
-              )}
-            </section>
-          )}
+          {searchPanel}
         </div>
       )}
       {messages.length > 1 && messageNavigationVisible && (

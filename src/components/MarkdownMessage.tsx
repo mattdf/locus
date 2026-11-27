@@ -619,7 +619,15 @@ function MarkdownMessageComponent({
         Number.isSafeInteger(blockStart) && blockStart >= 0
           ? blockStart + Math.max(0, localIndex)
           : fallbackIndex;
-      if (block instanceof HTMLElement) block.dataset.markdownBlockIndex = String(index);
+      if (block instanceof HTMLElement) {
+        block.dataset.markdownBlockIndex = String(index);
+        const range = documentIndex.renderedBlocks[index];
+        if (range && !pdfVirtualization) {
+          const mapper = documentIndex.renderedToSource;
+          block.dataset.markdownSourceStart = String(mapper?.map(range.start) ?? range.start);
+          block.dataset.markdownSourceEnd = String(mapper?.map(range.end) ?? range.end);
+        }
+      }
       indexedBlocks.set(index, block);
     });
     renderedBlocksRef.current = indexedBlocks;
@@ -629,7 +637,7 @@ function MarkdownMessageComponent({
       blockTextMapsRef.current = new WeakMap();
     };
   }, [
-    normalizedContent,
+    documentIndex,
     preserveSoftBreaks,
     pdfVirtualization?.currentPage,
     pdfVirtualization?.renderAll,

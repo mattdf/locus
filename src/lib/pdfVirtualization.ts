@@ -1,4 +1,5 @@
 import type { MarkdownDocumentIndex, SourceRange } from "./sourceEditing";
+import { searchTextSections } from "./textSearch";
 
 export interface PdfMarkdownPage {
   page: number;
@@ -104,50 +105,26 @@ export function createPdfSearchPages(
   });
 }
 
-function searchSnippet(content: string, index: number, length: number): string {
-  const start = Math.max(0, index - 72);
-  const end = Math.min(content.length, index + Math.max(length, 24) + 96);
-  const compact = content
-    .slice(start, end)
-    .replace(/^\s*(?:\*\*|__)?Page\s+\d+(?:\*\*|__)?\s*$/gim, "")
-    .replace(/\s+/g, " ")
-    .trim();
-  return `${start > 0 ? "…" : ""}${compact}${end < content.length ? "…" : ""}`;
-}
-
 /** Searches every indexed page while bounding only the rendered result list. */
 export function searchPdfPages(
   pages: readonly PdfSearchPage[],
   rawQuery: string,
   limit = 500,
 ): PdfSearchResult {
-  const query = rawQuery.trim().toLocaleLowerCase();
-  if (!query) return { matches: [], total: 0, truncated: false };
-
-  const matches: PdfSearchMatch[] = [];
-  let total = 0;
-  pages.forEach((page) => {
-    const searchable = page.content.toLocaleLowerCase();
-    let index = searchable.indexOf(query);
-    let pageOccurrence = 0;
-    while (index >= 0) {
-      total += 1;
-      if (matches.length < limit) {
-        matches.push({
-          page: page.page,
-          pageOccurrence,
-          index,
-          sourceIndex: page.sourceStart + index,
-          length: query.length,
-          snippet: searchSnippet(page.content, index, query.length),
-        });
-      }
-      pageOccurrence += 1;
-      index = searchable.indexOf(query, index + Math.max(1, query.length));
-    }
-  });
-
-  return { matches, total, truncated: total > matches.length };
+  const result = searchTextSections(pages, rawQuery, limit, (text) =>
+    text.replace(GLOBAL_PAGE_MARKER, ""),
+  );
+  return {
+    ...result,
+    matches: result.matches.map(({ section, occurrence, index, length, snippet }) => ({
+      page: section.page,
+      pageOccurrence: occurrence,
+      index,
+      sourceIndex: section.sourceStart + index,
+      length,
+      snippet,
+    })),
+  };
 }
 
 function blockSource(source: string, range: SourceRange): string {
