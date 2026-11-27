@@ -1,0 +1,10 @@
+<resources>
+    <style name="LocusTheme" parent="android:style/Theme.Material.Light.NoActionBar">
+        <item name="android:fontFamily">sans</item>
+        <item name="android:windowBackground">#134C45</item>
+        <item name="android:statusBarColor">#134C45</item>
+        <item name="android:navigationBarColor">#134C45</item>
+        <item name="android:windowLightStatusBar">false</item>
+        <item name="android:colorAccent">#0D7065</item>
+    </style>
+</resources>

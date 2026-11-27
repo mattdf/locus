@@ -2,6 +2,8 @@
 .gitignore
 node_modules
 dist
+dist-android
+android
 build
 data
 secret

@@ -29,7 +29,7 @@ function initialThreadId(): string | null {
   return new URLSearchParams(window.location.search).get("thread");
 }
 
-function SharedBranchTree({
+export function SharedBranchTree({
   chat,
   parentId,
   activeId,
@@ -69,7 +69,7 @@ function SharedBranchTree({
   );
 }
 
-function SharedDefinition({
+export function SharedDefinition({
   definition,
   rect,
   getAnchorRect,

@@ -7,7 +7,7 @@ import {
   MailCheck,
   UserPlus,
 } from "lucide-react";
-import { useCallback, useEffect, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import type { RuntimeInfo } from "../runtime";
 
 interface PublicInvite {
@@ -20,12 +20,18 @@ interface PublicInvite {
 
 export function AuthGate({
   children,
+  device,
 }: {
   children: (
     runtime: RuntimeInfo,
-    signOut: () => Promise<void>,
+    signOut: (keepDownloads?: boolean) => Promise<void>,
     refreshRuntime: () => Promise<void>,
   ) => ReactNode;
+  device?: {
+    onStatus: (runtime: RuntimeInfo | null) => void;
+    onSignOut: (accountId: string, keepDownloads: boolean) => Promise<void>;
+    openLibrary: () => void;
+  };
 }) {
   const [runtime, setRuntime] = useState<RuntimeInfo | null>(null);
   const [mode, setMode] = useState<"sign-in" | "sign-up">("sign-in");
@@ -41,19 +47,54 @@ export function AuthGate({
   const [submitting, setSubmitting] = useState(false);
   const [invite, setInvite] = useState<PublicInvite | null>(null);
   const [inviteLoading, setInviteLoading] = useState(false);
+  const refreshSequence = useRef(0);
   const inviteToken = new URLSearchParams(window.location.search).get("invite")?.trim() || "";
 
   const refresh = useCallback(async () => {
-    const response = await fetch("/api/runtime", { credentials: "same-origin", cache: "no-store" });
-    if (!response.ok) throw new Error("Could not connect to Locus");
-    setRuntime((await response.json()) as RuntimeInfo);
-  }, []);
+    const sequence = ++refreshSequence.current;
+    try {
+      if (device && !navigator.onLine) throw new Error("No internet connection");
+      const response = await fetch("/api/runtime", {
+        credentials: "same-origin", cache: "no-store",
+        ...(device ? { signal: AbortSignal.timeout(4500) } : {}),
+      });
+      if (device && (response.status === 401 || response.status === 403)) {
+        const updated: RuntimeInfo = { mode: "hosted", authenticated: false, localProviderEnabled: false };
+        if (refreshSequence.current === sequence) { setRuntime(updated); device.onStatus(updated); }
+        return;
+      }
+      if (!response.ok) throw new Error("Could not connect to Locus");
+      const updated = (await response.json()) as RuntimeInfo;
+      if (refreshSequence.current !== sequence) return;
+      setRuntime(updated);
+      device?.onStatus(updated);
+      if (device) setError("");
+    } catch (reason) {
+      if (device && refreshSequence.current === sequence) {
+        setRuntime(null);
+        device.onStatus(null);
+      }
+      throw reason;
+    }
+  }, [device]);
 
   useEffect(() => {
-    refresh().catch((reason) => {
+    const check = () => refresh().catch((reason) => {
       setError(reason instanceof Error ? reason.message : "Could not connect to Locus");
     });
-  }, [refresh]);
+    void check();
+    if (!device) return;
+    const resume = () => { if (document.visibilityState === "visible") void check(); };
+    window.addEventListener("online", check);
+    window.addEventListener("offline", check);
+    document.addEventListener("visibilitychange", resume);
+    return () => {
+      refreshSequence.current++;
+      window.removeEventListener("online", check);
+      window.removeEventListener("offline", check);
+      document.removeEventListener("visibilitychange", resume);
+    };
+  }, [device, refresh]);
 
   useEffect(() => {
     if (!inviteToken) return;
@@ -222,21 +263,31 @@ export function AuthGate({
     setWaitlistComplete(false);
   };
 
-  const signOut = useCallback(async () => {
-    await fetch("/api/auth/sign-out", {
+  const signOut = useCallback(async (keepDownloads = false) => {
+    const response = await fetch("/api/auth/sign-out", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       credentials: "same-origin",
       body: "{}",
+      ...(device ? { signal: AbortSignal.timeout(10_000) } : {}),
     });
-    await refresh();
-  }, [refresh]);
+    if (device && !response.ok) throw new Error("Could not sign out. Check your connection and try again.");
+    try {
+      if (device && runtime?.user) await device.onSignOut(runtime.user.id, keepDownloads);
+    } finally {
+      await refresh();
+    }
+  }, [device, refresh, runtime?.user?.id]);
 
   if (!runtime) {
     return (
       <main className="auth-screen">
-        <LoaderCircle className="auth-screen__spinner" size={22} />
+        {!error && <LoaderCircle className="auth-screen__spinner" size={22} />}
         <span>{error || "Opening Locus…"}</span>
+        {device && <>
+          {error && <button type="button" onClick={() => void refresh().catch(() => {})}>Retry connection</button>}
+          <button type="button" onClick={device.openLibrary}>Open device library</button>
+        </>}
       </main>
     );
   }
@@ -366,6 +417,7 @@ export function AuthGate({
                 ? "Invite accounts can sign in immediately."
                 : "New accounts must verify their email before signing in."}
           </small>
+          {device && <button className="auth-card__secondary" type="button" onClick={device.openLibrary}>Open device library</button>}
         </form>
       </main>
     );

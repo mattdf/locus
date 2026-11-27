@@ -60,5 +60,6 @@ Local mode requires no login or database. Chats and settings are stored in `data
 
 - [Local configuration](docs/LOCAL_CONFIGURATION.md)
 - [Architecture](docs/ARCHITECTURE.md)
+- [Android app](docs/ANDROID.md)
 - [Hosted deployment](docs/DEPLOYMENT.md)
 - [Hosted operations](docs/OPERATIONS.md)

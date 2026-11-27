@@ -1,5 +1,10 @@
 node_modules/
 dist/
+dist-android/
+android/.gradle/
+android/local.properties
+android/*.jks
+android/*.keystore
 build/
 tmp/
 data/chats.json

@@ -1,7 +1,9 @@
 import { CornerUpRight, ExternalLink } from "lucide-react";
 import {
+  createContext,
   memo,
   useCallback,
+  useContext,
   useEffect,
   useLayoutEffect,
   useMemo,
@@ -42,6 +44,29 @@ export interface LinkedAnchor {
   anchor: HighlightAnchor;
 }
 
+export const LocalMarkdownImages = createContext<((url: string) => Promise<Blob | undefined>) | null>(null);
+
+const MarkdownImage: NonNullable<Components["img"]> = ({ node, src, ...props }) => {
+  void node;
+  const resolveLocal = useContext(LocalMarkdownImages);
+  const [local, setLocal] = useState<{ input: string; url: string } | null>(null);
+  useEffect(() => {
+    if (!resolveLocal || typeof src !== "string") return;
+    let live = true;
+    let url: string | undefined;
+    void resolveLocal(src).then((blob) => {
+      if (!live || !blob) return;
+      url = URL.createObjectURL(blob);
+      setLocal({ input: src, url });
+    }).catch(() => {});
+    return () => { live = false; if (url) URL.revokeObjectURL(url); };
+  }, [resolveLocal, src]);
+  if (resolveLocal && (!local || local.input !== src)) {
+    return <span className="offline-image-placeholder">{props.alt || "Image"} (offline)</span>;
+  }
+  return <img {...props} src={resolveLocal ? local?.url : src} decoding="async" />;
+};
+
 const MARKDOWN_COMPONENTS: Components = {
   a: ({ href, children, ...props }) => (
     <a href={href} target="_blank" rel="noreferrer" {...props}>
@@ -49,10 +74,7 @@ const MARKDOWN_COMPONENTS: Components = {
       <ExternalLink size={11} aria-hidden="true" />
     </a>
   ),
-  img: ({ node, ...props }) => {
-    void node;
-    return <img {...props} loading="lazy" decoding="async" />;
-  },
+  img: (props) => <MarkdownImage {...props} loading="lazy" />,
   table: ({ node, children, ...props }) => {
     void node;
     return (
@@ -70,13 +92,12 @@ const MARKDOWN_COMPONENTS: Components = {
 
 const PDF_MARKDOWN_COMPONENTS: Components = {
   ...MARKDOWN_COMPONENTS,
-  img: ({ node, ...props }) => {
-    void node;
+  img: (props) => {
     // Only the current PDF page window is mounted. Load its images now so
     // they establish their height before the reader reaches the page; lazy
     // images without intrinsic dimensions otherwise expand underneath the
     // scroll anchor and can move the viewport by several pages.
-    return <img {...props} loading="eager" decoding="async" />;
+    return <MarkdownImage {...props} loading="eager" />;
   },
   strong: ({ node, children, ...props }) => {
     void node;
@@ -245,7 +266,9 @@ const VirtualizedPdfMarkdownBody = memo(function VirtualizedPdfMarkdownBody({
       // measured height changes above it before the next paint.
       if (page >= currentPageRef.current) return;
       const scroller = element.closest<HTMLElement>(".thread-messages");
-      if (!scroller) return;
+      // Explicit jumps own the scroll position until their target settles.
+      // Don't apply a second offset for the same page measurements.
+      if (!scroller || scroller.hasAttribute("data-pdf-jump-pending")) return;
       const previousScrollBehavior = scroller.style.scrollBehavior;
       scroller.style.scrollBehavior = "auto";
       scroller.scrollTop += delta;

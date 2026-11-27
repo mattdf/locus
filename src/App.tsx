@@ -2161,14 +2161,27 @@ export default function App({
   runtime,
   onSignOut,
   onRefreshRuntime,
+  onOpenDeviceLibrary,
+  onSaveToDevice,
+  onOpenOriginalPdf,
+  onThemeChange,
 }: {
   runtime: RuntimeInfo;
   onSignOut: () => Promise<void>;
   onRefreshRuntime: () => Promise<void>;
+  onOpenDeviceLibrary?: () => void;
+  onSaveToDevice?: (chat: ChatTree) => void;
+  onOpenOriginalPdf?: (documentId: string, page: number) => void;
+  onThemeChange?: (theme: WorkspaceState["settings"]["theme"], accountId?: string) => void;
 }) {
   const [workspace, setWorkspace] = useState<WorkspaceState>(DEFAULT_STATE);
   const [loaded, setLoaded] = useState(false);
   const [loadError, setLoadError] = useState("");
+  const theme = workspace.settings.theme;
+  useEffect(() => {
+    // Don't replace the device preference with the placeholder workspace's light theme.
+    if (loaded && !loadError) onThemeChange?.(theme, runtime.user?.id);
+  }, [loaded, loadError, onThemeChange, runtime.user?.id, theme]);
   const [search, setSearch] = useState("");
   const [workspaceSearchResults, setWorkspaceSearchResults] = useState<
     StudySearchResult[]
@@ -7464,6 +7477,13 @@ export default function App({
         </div>
 
         <div className="sidebar__footer">
+          {onOpenDeviceLibrary && (
+            <button className="settings-launcher" type="button" onClick={() => { setSidebarOpen(false); onOpenDeviceLibrary(); }}>
+              <Download size={16} />
+              <span><strong>Device library</strong><small>Read downloaded studies offline</small></span>
+              <ChevronRight size={14} />
+            </button>
+          )}
           <button
             className="settings-launcher study-tools-launcher"
             type="button"
@@ -7683,6 +7703,11 @@ export default function App({
                   <button type="button" onClick={exportActiveChat}>
                     <Download size={15} /> Export chat as JSON
                   </button>
+                  {onSaveToDevice && activeChat.source?.status !== "importing" && (
+                    <button type="button" onClick={() => { setChatMenuOpen(false); onSaveToDevice(activeChat); }}>
+                      <Download size={15} /> Save to device
+                    </button>
+                  )}
                   <button
                     type="button"
                     onClick={() => {
@@ -7704,6 +7729,7 @@ export default function App({
             chat={activeChat}
             node={leftPaneNode}
             searchButtonHost={mainSearchHost}
+            onOpenOriginalPdf={onOpenOriginalPdf}
             pdfImportProgress={
               leftPaneIsRoot && activeChat.source?.kind === "pdf"
                 ? pdfImportProgressByJob[activeChat.source.jobId]

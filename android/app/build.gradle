@@ -1,0 +1,52 @@
+plugins {
+    id 'com.android.application' version '9.4.1'
+}
+
+android {
+    namespace = 'io.locuschat.android'
+    compileSdk = 36
+    defaultConfig {
+        applicationId = 'io.locuschat.android'
+        minSdk = 26
+        targetSdk = 36
+        versionCode = 2
+        versionName = '0.1.1'
+    }
+}
+
+dependencies {
+    implementation 'androidx.webkit:webkit:1.16.0'
+}
+
+def webRoot = rootProject.layout.projectDirectory.dir('..')
+def webBuild = tasks.register('buildBundledWeb', Exec) {
+    workingDir webRoot.asFile
+    commandLine 'npm', 'run', 'build:android:web'
+    inputs.files(webRoot.dir('src').asFileTree, webRoot.dir('public').asFileTree)
+    inputs.files(['vite.config.ts', 'index.html', 'package-lock.json', 'package.json'].collect { webRoot.file(it) })
+    outputs.dir webRoot.dir('dist-android')
+}
+
+abstract class BundleWebAssets extends Sync {
+    @OutputDirectory
+    abstract DirectoryProperty getOutputDirectory()
+
+    BundleWebAssets() {
+        into outputDirectory
+    }
+}
+
+androidComponents.onVariants(androidComponents.selector().all()) { variant ->
+    def bundleAssets = tasks.register("bundle${variant.name.capitalize()}WebAssets", BundleWebAssets) {
+        dependsOn webBuild
+        outputDirectory.set(layout.buildDirectory.dir("generated/locus/${variant.name}/assets"))
+        from(webRoot.dir('dist-android')) {
+            exclude 'service-worker.js', 'manifest.webmanifest'
+        }
+        ['cmaps', 'standard_fonts', 'wasm'].each { folder ->
+            from(webRoot.dir("node_modules/pdfjs-dist/${folder}")) { into "pdfjs/${folder}" }
+        }
+        from(webRoot.file('node_modules/pdfjs-dist/LICENSE')) { into 'pdfjs' }
+    }
+    variant.sources.assets.addGeneratedSourceDirectory(bundleAssets) { it.outputDirectory }
+}

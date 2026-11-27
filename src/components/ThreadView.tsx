@@ -149,8 +149,10 @@ interface ThreadViewProps {
   searchButtonHost?: HTMLElement | null;
   side?: boolean;
   readOnly?: boolean;
+  offlineBook?: { toc: PdfTocEntry[]; pageFurniture: PdfPageFurniture[] };
   initialPdfPage?: number;
   onPdfPageChange?: (page: number) => void;
+  onOpenOriginalPdf?: (documentId: string, page: number) => void;
   pdfImportProgress?: PdfImportProgress;
   onSelect: (selection: SelectionDraft) => void;
   onOpenElaboration: (childId: string) => void;
@@ -481,8 +483,10 @@ export function ThreadView({
   searchButtonHost,
   side,
   readOnly = false,
+  offlineBook,
   initialPdfPage,
   onPdfPageChange,
+  onOpenOriginalPdf,
   pdfImportProgress,
   onSelect,
   onOpenElaboration,
@@ -535,7 +539,6 @@ export function ThreadView({
   const visualizationScrollFrame = useRef<number | null>(null);
   const pdfJumpCleanupRef = useRef<(() => void) | null>(null);
   const pdfJumpPageRef = useRef<number | null>(null);
-  const searchFocusFrameRef = useRef<number | null>(null);
   const searchFocusTimerRef = useRef<number | null>(null);
   const searchTargetRef = useRef<HTMLElement | null>(null);
   const currentPdfPageRef = useRef(1);
@@ -554,7 +557,7 @@ export function ThreadView({
     reasoningEffort: ReasoningEffort;
   } | null>(null);
   const pdfSource =
-    !readOnly &&
+    (!readOnly || offlineBook) &&
     node.id === chat.rootId &&
     chat.source?.kind === "pdf" &&
     chat.source.status === "ready"
@@ -730,6 +733,11 @@ export function ThreadView({
     setSearchActiveIndex(-1);
     setCollapsedPdfComposerNodeId(pdfSource && !side ? node.id : null);
     if (!pdfSource) return;
+    if (offlineBook) {
+      setPdfTocLoading(false);
+      setPdfToc(offlineBook.toc.filter((entry) => entry.page >= pdfPageStart && entry.page <= pdfPageEnd));
+      return;
+    }
     const controller = new AbortController();
     setPdfTocLoading(true);
     void fetch(
@@ -768,7 +776,7 @@ export function ThreadView({
         if (!controller.signal.aborted) setPdfTocLoading(false);
       });
     return () => controller.abort();
-  }, [node.id, pdfSource?.documentId, pdfPageEnd, pdfPageStart, side]);
+  }, [node.id, pdfSource?.documentId, pdfPageEnd, pdfPageStart, side, offlineBook]);
 
   useEffect(() => {
     let disposed = false;
@@ -788,6 +796,7 @@ export function ThreadView({
   }, [pdfMarkdown, pdfSource?.documentId]);
 
   useEffect(() => {
+    if (offlineBook) { setPdfFurniture(offlineBook.pageFurniture); return; }
     setPdfFurniture(pdfSource?.pageFurniture ?? []);
     if (!pdfSource) return;
     if (pdfSource.pageFurniture !== undefined) return;
@@ -811,7 +820,7 @@ export function ThreadView({
         // fully usable when an older worker does not expose them.
       });
     return () => controller.abort();
-  }, [pdfSource?.documentId, pdfSource?.pageFurniture]);
+  }, [pdfSource?.documentId, pdfSource?.pageFurniture, offlineBook]);
 
   useLayoutEffect(() => {
     const sourceMessage = pdfSource
@@ -988,10 +997,6 @@ export function ThreadView({
   }, [searchOpen]);
 
   const clearSearchFocus = useCallback(() => {
-    if (searchFocusFrameRef.current !== null) {
-      window.cancelAnimationFrame(searchFocusFrameRef.current);
-      searchFocusFrameRef.current = null;
-    }
     if (searchFocusTimerRef.current !== null) {
       window.clearTimeout(searchFocusTimerRef.current);
       searchFocusTimerRef.current = null;
@@ -1440,9 +1445,11 @@ export function ThreadView({
     article?.scrollIntoView({ behavior: "smooth", block: "start" });
   };
 
-  const jumpToPdfPage = (requestedPage: number) => {
+  const jumpToPdfPage = (requestedPage: number, focus?: (shell: HTMLElement) => HTMLElement | undefined) => {
     const page = Math.min(pdfPageEnd, Math.max(pdfPageStart, requestedPage));
+    pdfJumpCleanupRef.current?.();
     pdfJumpPageRef.current = page;
+    currentPdfPageRef.current = page;
     setCurrentPdfPage(page);
     setPdfPageInput(String(page));
     const container = messagesRef.current;
@@ -1459,28 +1466,25 @@ export function ThreadView({
     // the destination marker and the animation lands many pages early. Jump
     // atomically, then keep the marker pinned briefly while nearby images
     // settle. Any deliberate user interaction immediately releases the pin.
-    pdfJumpCleanupRef.current?.();
-    const previousScrollBehavior = container.style.scrollBehavior;
-    container.style.scrollBehavior = "auto";
-    target.scrollIntoView({ behavior: "auto", block: "start" });
-    container.style.scrollBehavior = previousScrollBehavior;
+    container.setAttribute("data-pdf-jump-pending", "");
 
     let frame: number | null = null;
     let timer: number | null = null;
     let disposed = false;
     let expectedScrollTop = container.scrollTop;
     const article = target.closest<HTMLElement>("article") ?? target;
+    const clampScroll = (value: number) => Math.max(0, Math.min(value, container.scrollHeight - container.clientHeight));
     const align = () => {
       frame = null;
       if (disposed || !target.isConnected) return;
-      const delta =
-        target.getBoundingClientRect().top -
-        container.getBoundingClientRect().top -
-        18;
-      if (Math.abs(delta) > 1) {
+      const match = target.dataset.pdfPageActive === "true" ? focus?.(target) : undefined;
+      const box = (match ?? target).getBoundingClientRect();
+      const viewport = container.getBoundingClientRect();
+      const offset = match ? Math.max(18, (viewport.height - box.height) / 2) : 18;
+      expectedScrollTop = clampScroll(container.scrollTop + box.top - viewport.top - offset);
+      if (Math.abs(container.scrollTop - expectedScrollTop) > 1) {
         const behavior = container.style.scrollBehavior;
         container.style.scrollBehavior = "auto";
-        expectedScrollTop = container.scrollTop + delta;
         container.scrollTop = expectedScrollTop;
         container.style.scrollBehavior = behavior;
       }
@@ -1494,13 +1498,14 @@ export function ThreadView({
       // Ignore the scroll event produced by our own alignment. Any other
       // scroll—including dragging a scrollbar or momentum continuing after a
       // gesture—belongs to the reader and must release the destination pin.
-      if (Math.abs(container.scrollTop - expectedScrollTop) <= 1) return;
+      if (frame !== null || Math.abs(container.scrollTop - clampScroll(expectedScrollTop)) <= 1) return;
       cleanup();
     };
     const cleanup = () => {
       if (disposed) return;
       disposed = true;
       pdfJumpPageRef.current = null;
+      container.removeAttribute("data-pdf-jump-pending");
       resizeObserver.disconnect();
       article.removeEventListener("load", scheduleAlign, true);
       container.removeEventListener("wheel", cleanup);
@@ -1559,21 +1564,10 @@ export function ThreadView({
       return;
     }
 
-    jumpToPdfPage(match.page);
-    let attempts = 0;
     const pattern = literalSearch(deferredSearchQuery);
-    const focusMatch = () => {
-      searchFocusFrameRef.current = null;
-      const shell = messagesRef.current?.querySelector<HTMLElement>(
-        `[data-pdf-page-shell="${match.page}"][data-pdf-page-active="true"]`,
-      );
-      if (!shell) {
-        attempts += 1;
-        if (attempts < 90) {
-          searchFocusFrameRef.current = window.requestAnimationFrame(focusMatch);
-        }
-        return;
-      }
+    let focused: HTMLElement | undefined;
+    jumpToPdfPage(match.page, (shell) => {
+      if (focused?.isConnected) return focused;
       const blocks = Array.from(
         shell.querySelectorAll<HTMLElement>("[data-markdown-block-index]"),
       );
@@ -1587,11 +1581,13 @@ export function ThreadView({
         }
         remaining -= blockMatches;
       }
-      pdfJumpCleanupRef.current?.();
-      if (target) showTarget(target);
-      else shell.scrollIntoView({ behavior: "auto", block: "start" });
-    };
-    searchFocusFrameRef.current = window.requestAnimationFrame(focusMatch);
+      if (!target) return undefined;
+      focused = target;
+      searchTargetRef.current = target;
+      target.classList.add("thread-search-target");
+      searchFocusTimerRef.current = window.setTimeout(clearSearchFocus, 2_200);
+      return target;
+    });
   };
 
   const activePdfTocIndex = pdfToc.reduce((bestIndex, item, index) => {
@@ -1981,6 +1977,10 @@ export function ThreadView({
                           target="_blank"
                           rel="noreferrer"
                           title={chat.source.filename}
+                          onClick={onOpenOriginalPdf ? (event) => {
+                            event.preventDefault();
+                            onOpenOriginalPdf(chat.source!.documentId, currentPdfPageRef.current);
+                          } : undefined}
                         >
                           <span>View original PDF</span>
                           <ExternalLink size={11} />
@@ -2331,7 +2331,7 @@ export function ThreadView({
                       : undefined
                   }
                 />
-                  {message.role === "source" &&
+                  {!readOnly && message.role === "source" &&
                     node.sourceEditUndo?.sourceMessageId === message.id && (
                       <div className="source-edit-undo" role="status">
                         <span>Source rewrite applied</span>
@@ -2415,7 +2415,7 @@ export function ThreadView({
                       </AnchoredInlineMount>
                     );
                   })}
-                  {message.pending && (
+                  {!readOnly && message.pending && (
                     <div className="streaming-status" aria-label="Locus is responding">
                       <span /> Streaming
                     </div>
